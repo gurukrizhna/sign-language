@@ -1,0 +1,354 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Empathic Sign-to-Speech AI</title>
+    
+    <!-- Tailwind CSS for rapid UI styling -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- MediaPipe Hands - Client-Side Vision Layer -->
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/control_utils/control_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+
+    <style>
+        /* Base styles and Reaction Transitions */
+        body {
+            transition: background-color 1s ease, color 1s ease;
+            font-family: 'Inter', sans-serif;
+            overflow-x: hidden;
+        }
+
+        /* Glassmorphism for UI elements */
+        .glass-panel {
+            background: rgba(255, 255, 255, 0.1);
+            backdrop-filter: blur(16px);
+            -webkit-backdrop-filter: blur(16px);
+            border: 1px solid rgba(255, 255, 255, 0.2);
+        }
+
+        /* Reaction Moods */
+        .mood-neutral { background-color: #0f172a; } /* Slate 900 */
+        .mood-joy { background-color: #064e3b; } /* Emerald 900 */
+        .mood-alert { background-color: #7f1d1d; } /* Red 900 */
+        .mood-sad { background-color: #1e3a8a; } /* Blue 900 */
+
+        /* Canvas mirroring for natural user feel */
+        #output_canvas {
+            transform: scaleX(-1);
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            border-radius: 1rem;
+        }
+
+        /* Loader animation */
+        .loader {
+            border: 4px solid rgba(255,255,255,0.1);
+            border-left-color: #38bdf8;
+            border-radius: 50%;
+            width: 40px;
+            height: 40px;
+            animation: spin 1s linear infinite;
+        }
+        @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+    </style>
+</head>
+<body class="mood-neutral text-white min-h-screen flex flex-col">
+
+    <!-- Navbar -->
+    <nav class="glass-panel p-4 sticky top-0 z-50 shadow-lg">
+        <div class="max-w-7xl mx-auto flex justify-between items-center">
+            <h1 class="text-2xl font-bold tracking-tight bg-clip-text text-transparent bg-gradient-to-r from-cyan-400 to-blue-500">
+                Empathic Sign AI
+            </h1>
+            <div class="flex gap-4 items-center">
+                <span id="system-status" class="text-sm font-medium px-3 py-1 rounded-full bg-yellow-500/20 text-yellow-300">
+                    Initializing Models...
+                </span>
+                <button id="toggle-speech" class="px-4 py-2 bg-white/10 hover:bg-white/20 rounded-lg transition-colors text-sm font-semibold">
+                    Toggle Voice: ON
+                </button>
+            </div>
+        </div>
+    </nav>
+
+    <!-- Main Interface -->
+    <main class="flex-grow max-w-7xl mx-auto w-full p-4 grid grid-cols-1 lg:grid-cols-3 gap-6 mt-6">
+        
+        <!-- Vision Layer: Video & Canvas (Left Side, Takes up 2 cols) -->
+        <div class="lg:col-span-2 relative glass-panel rounded-2xl p-2 aspect-video flex items-center justify-center overflow-hidden shadow-2xl">
+            <!-- Hidden video element for MediaDevices feed -->
+            <video id="input_video" class="hidden" autoplay playsinline></video>
+            
+            <!-- Canvas where MediaPipe draws landmarks -->
+            <canvas id="output_canvas"></canvas>
+            
+            <!-- Loading overlay -->
+            <div id="loading-overlay" class="absolute inset-0 bg-slate-900/80 flex flex-col items-center justify-center z-10">
+                <div class="loader mb-4"></div>
+                <p class="text-cyan-400 font-mono animate-pulse">Loading Neural Vision Layer...</p>
+            </div>
+        </div>
+
+        <!-- NLP & Reaction Layer (Right Side) -->
+        <div class="flex flex-col gap-6">
+            
+            <!-- Translation Output -->
+            <div class="glass-panel rounded-2xl p-6 shadow-xl flex-grow flex flex-col">
+                <h2 class="text-sm uppercase tracking-widest text-gray-400 mb-2 font-semibold">Live Translation</h2>
+                <div class="flex-grow flex items-center justify-center">
+                    <p id="translated-text" class="text-4xl font-light text-center leading-tight">
+                        Waiting for gesture...
+                    </p>
+                </div>
+            </div>
+
+            <!-- Reaction Diagnostics -->
+            <div class="glass-panel rounded-2xl p-6 shadow-xl">
+                <h2 class="text-sm uppercase tracking-widest text-gray-400 mb-4 font-semibold">Contextual Analysis</h2>
+                
+                <div class="space-y-4">
+                    <div>
+                        <div class="flex justify-between text-xs mb-1">
+                            <span class="text-gray-300">Semantic Intent</span>
+                            <span id="intent-val" class="font-mono text-cyan-400">Neutral</span>
+                        </div>
+                        <div class="w-full bg-gray-700 rounded-full h-1.5">
+                            <div id="intent-bar" class="bg-cyan-400 h-1.5 rounded-full transition-all duration-500" style="width: 50%"></div>
+                        </div>
+                    </div>
+
+                    <div>
+                        <div class="flex justify-between text-xs mb-1">
+                            <span class="text-gray-300">Emotion (Reaction)</span>
+                            <span id="emotion-val" class="font-mono text-cyan-400">Calm</span>
+                        </div>
+                    </div>
+                    
+                    <div class="mt-4 p-3 bg-white/5 rounded-lg text-sm text-gray-300 border border-white/10">
+                        <strong class="text-white">Tip:</strong> Try these gestures to test the Reaction AI:
+                        <ul class="list-disc list-inside mt-2 space-y-1 text-xs">
+                            <li><strong>Open Palm (5 fingers up):</strong> Friendly Greeting (Joy)</li>
+                            <li><strong>Closed Fist:</strong> Emergency / Help (Alert)</li>
+                            <li><strong>Peace Sign (Index + Middle):</strong> Goodbye (Sad/Calm)</li>
+                        </ul>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </main>
+
+    <script>
+        // DOM Elements
+        const videoElement = document.getElementById('input_video');
+        const canvasElement = document.getElementById('output_canvas');
+        const canvasCtx = canvasElement.getContext('2d');
+        const statusEl = document.getElementById('system-status');
+        const loadingOverlay = document.getElementById('loading-overlay');
+        const translatedTextEl = document.getElementById('translated-text');
+        const intentValEl = document.getElementById('intent-val');
+        const intentBarEl = document.getElementById('intent-bar');
+        const emotionValEl = document.getElementById('emotion-val');
+        const toggleSpeechBtn = document.getElementById('toggle-speech');
+
+        // State
+        let isVoiceEnabled = true;
+        let lastSpokenText = "";
+        let speechDebounceTimer = null;
+
+        // Toggle Voice
+        toggleSpeechBtn.addEventListener('click', () => {
+            isVoiceEnabled = !isVoiceEnabled;
+            toggleSpeechBtn.innerText = `Toggle Voice: ${isVoiceEnabled ? 'ON' : 'OFF'}`;
+            toggleSpeechBtn.classList.toggle('bg-white/10');
+            toggleSpeechBtn.classList.toggle('bg-red-500/20');
+            toggleSpeechBtn.classList.toggle('text-red-300');
+        });
+
+        // ==========================================
+        // LAYER 3: REACTION AI & AUDITORY ENGINE
+        // ==========================================
+        function triggerReaction(intentData) {
+            // Update UI Text
+            translatedTextEl.innerText = intentData.text;
+            intentValEl.innerText = intentData.intent;
+            emotionValEl.innerText = intentData.emotion;
+
+            // Visual Reaction (CSS Shift)
+            document.body.className = `min-h-screen flex flex-col text-white ${intentData.theme}`;
+            
+            // Adjust meters
+            intentBarEl.style.width = intentData.confidence;
+            intentBarEl.className = `h-1.5 rounded-full transition-all duration-500 ${intentData.colorClass}`;
+            intentValEl.className = `font-mono ${intentData.textColorClass}`;
+            emotionValEl.className = `font-mono ${intentData.textColorClass}`;
+
+            // Auditory Reaction (Web Speech API)
+            if (isVoiceEnabled && lastSpokenText !== intentData.text) {
+                // Prevent stuttering/spamming speech
+                clearTimeout(speechDebounceTimer);
+                speechDebounceTimer = setTimeout(() => {
+                    const utterance = new SpeechSynthesisUtterance(intentData.text);
+                    // Attempt to find a natural sounding English voice
+                    const voices = window.speechSynthesis.getVoices();
+                    const preferredVoice = voices.find(v => v.lang.includes('en-GB') || v.lang.includes('en-US'));
+                    if(preferredVoice) utterance.voice = preferredVoice;
+                    
+                    // Adjust pitch/rate based on emotion for "Empathic" output
+                    if (intentData.emotion === "Emergency") {
+                        utterance.rate = 1.2;
+                        utterance.pitch = 1.5;
+                    } else if (intentData.emotion === "Sad") {
+                        utterance.rate = 0.85;
+                        utterance.pitch = 0.8;
+                    }
+                    
+                    window.speechSynthesis.speak(utterance);
+                    lastSpokenText = intentData.text;
+                }, 1000); // 1 second debounce
+            }
+        }
+
+        // ==========================================
+        // LAYER 2: NLP CONTEXT LOGIC (Mock)
+        // ==========================================
+        // In a real app, you would pass the raw gesture string into a TensorFlow.js Universal Sentence Encoder here.
+        // For this frontend demo, we map specific hand states to intent contexts.
+        const dictionary = {
+            "Open_Palm": { 
+                text: "Hello, it is wonderful to see you today!", 
+                intent: "Greeting", emotion: "Joyful", 
+                theme: "mood-joy", colorClass: "bg-emerald-400", textColorClass: "text-emerald-400", confidence: "95%" 
+            },
+            "Closed_Fist": { 
+                text: "Please help me, this is an emergency!", 
+                intent: "Urgent Request", emotion: "Emergency", 
+                theme: "mood-alert", colorClass: "bg-red-400", textColorClass: "text-red-400", confidence: "99%" 
+            },
+            "Peace_Sign": { 
+                text: "Peace out, I will see you later.", 
+                intent: "Farewell", emotion: "Sad", 
+                theme: "mood-sad", colorClass: "bg-blue-400", textColorClass: "text-blue-400", confidence: "85%" 
+            },
+            "Unknown": { 
+                text: "Listening...", 
+                intent: "Analyzing", emotion: "Neutral", 
+                theme: "mood-neutral", colorClass: "bg-gray-400", textColorClass: "text-gray-400", confidence: "20%" 
+            }
+        };
+
+        let currentGesture = "Unknown";
+
+        // ==========================================
+        // LAYER 1: VISION LAYER (MediaPipe Hands)
+        // ==========================================
+        
+        // Lightweight Geometric Heuristic Engine
+        function analyzeHandLandmarks(landmarks) {
+            // Landmarks are 0-20. 
+            // 8: Index tip, 6: Index PIP (knuckle)
+            // 12: Middle tip, 10: Middle PIP
+            // 16: Ring tip, 14: Ring PIP
+            // 20: Pinky tip, 18: Pinky PIP
+            
+            const isFingerExtended = (tip, pip) => landmarks[tip].y < landmarks[pip].y;
+
+            const indexExtended = isFingerExtended(8, 6);
+            const middleExtended = isFingerExtended(12, 10);
+            const ringExtended = isFingerExtended(16, 14);
+            const pinkyExtended = isFingerExtended(20, 18);
+
+            if (indexExtended && middleExtended && ringExtended && pinkyExtended) {
+                return "Open_Palm";
+            } else if (!indexExtended && !middleExtended && !ringExtended && !pinkyExtended) {
+                return "Closed_Fist";
+            } else if (indexExtended && middleExtended && !ringExtended && !pinkyExtended) {
+                return "Peace_Sign";
+            }
+            
+            return "Unknown";
+        }
+
+        // MediaPipe Callbacks
+        function onResults(results) {
+            // Hide loader once frames start processing
+            if (loadingOverlay.style.display !== 'none') {
+                loadingOverlay.style.display = 'none';
+                statusEl.innerText = "Vision Active";
+                statusEl.className = "text-sm font-medium px-3 py-1 rounded-full bg-emerald-500/20 text-emerald-300";
+            }
+
+            canvasCtx.save();
+            canvasCtx.clearRect(0, 0, canvasElement.width, canvasElement.height);
+            
+            // Draw the webcam feed
+            canvasCtx.drawImage(results.image, 0, 0, canvasElement.width, canvasElement.height);
+
+            let detectedState = "Unknown";
+
+            // Draw Landmarks & Analyze
+            if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+                for (const landmarks of results.multiHandLandmarks) {
+                    drawConnectors(canvasCtx, landmarks, HAND_CONNECTIONS, {color: '#00FF00', lineWidth: 3});
+                    drawLandmarks(canvasCtx, landmarks, {color: '#FF0000', lineWidth: 1, radius: 3});
+                    
+                    // Run logic on the first detected hand
+                    detectedState = analyzeHandLandmarks(landmarks);
+                }
+            }
+
+            canvasCtx.restore();
+
+            // Only trigger reaction if gesture changes and is stable
+            if (detectedState !== currentGesture) {
+                currentGesture = detectedState;
+                if(dictionary[currentGesture]) {
+                    triggerReaction(dictionary[currentGesture]);
+                }
+            }
+        }
+
+        // Initialize MediaPipe Hands
+        const hands = new Hands({locateFile: (file) => {
+            return `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`;
+        }});
+        
+        hands.setOptions({
+            maxNumHands: 2,
+            modelComplexity: 1, // 0 for lighter, 1 for better accuracy
+            minDetectionConfidence: 0.7,
+            minTrackingConfidence: 0.7
+        });
+        hands.onResults(onResults);
+
+        // Start HTML5 MediaDevices Camera
+        const camera = new Camera(videoElement, {
+            onFrame: async () => {
+                // Ensure canvas size matches video feed
+                canvasElement.width = videoElement.videoWidth;
+                canvasElement.height = videoElement.videoHeight;
+                await hands.send({image: videoElement});
+            },
+            width: 1280,
+            height: 720
+        });
+
+        // Boot Sequence
+        camera.start().catch(err => {
+            console.error(err);
+            alert("Camera access denied or unavailable. Please enable camera permissions.");
+            statusEl.innerText = "Camera Error";
+            statusEl.className = "text-sm font-medium px-3 py-1 rounded-full bg-red-500/20 text-red-300";
+        });
+        
+        // Initial setup for Web Speech API to load voices on browser start
+        if(window.speechSynthesis) {
+            window.speechSynthesis.getVoices();
+        }
+    </script>
+</body>
+</html>
